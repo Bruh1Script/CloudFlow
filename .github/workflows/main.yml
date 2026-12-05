@@ -259,6 +259,7 @@ jobs:
               let modeLabel: String
           }
 
+          @MainActor
           final class CloudFlowEngine: ObservableObject {
               @Published var selectedFormat: TargetFormat = .png
               @Published var quality: Double = 0.88
@@ -354,7 +355,8 @@ jobs:
                               if let cg = img.cgImage {
                                   let mutable = NSMutableData()
                                   let cfData = mutable as CFMutableData
-                                  if let dest = CGImageDestinationCreateWithData(cfData, UTType.heic.identifier as CFString, 1, nil) {
+                                  let uti = UTType.heic.identifier as CFString
+                                  if let dest = CGImageDestinationCreateWithData(cfData, uti, 1, nil) {
                                       CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
                                       if CGImageDestinationFinalize(dest) {
                                           producedData = mutable as Data
@@ -368,7 +370,8 @@ jobs:
                               if let cg = img.cgImage {
                                   let mutable = NSMutableData()
                                   let cfData = mutable as CFMutableData
-                                  if let dest = CGImageDestinationCreateWithData(cfData, UTType.tiff.identifier as CFString, 1, nil) {
+                                  let uti = UTType.tiff.identifier as CFString
+                                  if let dest = CGImageDestinationCreateWithData(cfData, uti, 1, nil) {
                                       CGImageDestinationAddImage(dest, cg, nil)
                                       if CGImageDestinationFinalize(dest) {
                                           producedData = mutable as Data
@@ -552,6 +555,18 @@ jobs:
               }
           }
 
+          @MainActor
+          func presentActivitySheet(for url: URL) {
+              guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+                    let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
+              var top = root
+              while let presented = top.presentedViewController {
+                  top = presented
+              }
+              let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+              top.present(vc, animated: true)
+          }
+
           struct CloudFlowRootView: View {
               @StateObject private var engine = CloudFlowEngine()
               @State private var showPicker = false
@@ -666,7 +681,9 @@ jobs:
                               }
 
                               if let url = engine.shareURL {
-                                  ShareLink(item: url) {
+                                  Button {
+                                      presentActivitySheet(for: url)
+                                  } label: {
                                       HStack {
                                           Image(systemName: "square.and.arrow.up")
                                           Text("Share \(url.lastPathComponent)")
@@ -696,7 +713,9 @@ jobs:
                                                       .foregroundStyle(.gray)
                                               }
                                               Spacer()
-                                              ShareLink(item: job.outputURL) {
+                                              Button {
+                                                  presentActivitySheet(for: job.outputURL)
+                                              } label: {
                                                   Image(systemName: "square.and.arrow.up")
                                                       .foregroundStyle(theme.accent)
                                               }
@@ -814,9 +833,7 @@ jobs:
           set -o pipefail
           xcodebuild -project CloudFlow.xcodeproj -scheme CloudFlow -configuration Release -sdk iphoneos BUILD_DIR=build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || {
             echo "=== COMPILER ERRORS ==="
-            grep -i "error:" build.log | grep -v "/Users/runner/" | head -n 25 || true
-            echo "=== TAIL OF LOG ==="
-            tail -n 15 build.log | grep -v "/Users/runner/" || tail -n 10 build.log
+            grep -i "error:" build.log | head -n 40 || true
             exit 1
           }
 
