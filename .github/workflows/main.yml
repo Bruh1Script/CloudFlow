@@ -814,7 +814,9 @@ jobs:
           set -o pipefail
           xcodebuild -project CloudFlow.xcodeproj -scheme CloudFlow -configuration Release -sdk iphoneos BUILD_DIR=build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || {
             echo "=== COMPILER ERRORS ==="
-            grep -E "\.swift:[0-9]+:[0-9]+: error:" build.log || tail -n 30 build.log
+            grep -i "error:" build.log | grep -v "/Users/runner/" | head -n 25 || true
+            echo "=== TAIL OF LOG ==="
+            tail -n 15 build.log | grep -v "/Users/runner/" || tail -n 10 build.log
             exit 1
           }
 
