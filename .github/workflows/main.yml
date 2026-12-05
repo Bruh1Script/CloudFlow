@@ -353,7 +353,8 @@ jobs:
                           case .heic:
                               if let cg = img.cgImage {
                                   let mutable = NSMutableData()
-                                  if let dest = CGImageDestinationCreateWithData(mutable, UTType.heic.identifier as CFString, 1, nil) {
+                                  let cfData = mutable as CFMutableData
+                                  if let dest = CGImageDestinationCreateWithData(cfData, UTType.heic.identifier as CFString, 1, nil) {
                                       CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
                                       if CGImageDestinationFinalize(dest) {
                                           producedData = mutable as Data
@@ -366,7 +367,8 @@ jobs:
                           case .tiff:
                               if let cg = img.cgImage {
                                   let mutable = NSMutableData()
-                                  if let dest = CGImageDestinationCreateWithData(mutable, UTType.tiff.identifier as CFString, 1, nil) {
+                                  let cfData = mutable as CFMutableData
+                                  if let dest = CGImageDestinationCreateWithData(cfData, UTType.tiff.identifier as CFString, 1, nil) {
                                       CGImageDestinationAddImage(dest, cg, nil)
                                       if CGImageDestinationFinalize(dest) {
                                           producedData = mutable as Data
@@ -810,9 +812,9 @@ jobs:
       - name: Build Unsigned App
         run: |
           set -o pipefail
-          xcodebuild -project CloudFlow.xcodeproj -scheme CloudFlow -configuration Release -sdk iphoneos BUILD_DIR=build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tee build.log || {
+          xcodebuild -project CloudFlow.xcodeproj -scheme CloudFlow -configuration Release -sdk iphoneos BUILD_DIR=build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || {
             echo "=== COMPILER ERRORS ==="
-            grep -E "error:|warning:.*CloudFlowApp\.swift" build.log || true
+            grep -E "\.swift:[0-9]+:[0-9]+: error:" build.log || tail -n 30 build.log
             exit 1
           }
 
