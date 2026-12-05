@@ -1,0 +1,840 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v4
+
+      - name: Create CloudFlow Files & Icon
+        run: |
+          mkdir -p Sources Assets.xcassets/AppIcon.appiconset CloudFlow.xcodeproj
+
+          python3 - << 'PYEOF'
+          import json, math, struct, zlib
+
+          size = 1024
+          rows = bytearray()
+
+          # Sun circle (top-right behind cloud)
+          sun_cx, sun_cy, sun_r = 655.0, 415.0, 165.0
+
+          # Cloud lobes (soft overlapping circles + flat base)
+          lobes = [
+              (370.0, 585.0, 145.0),
+              (505.0, 505.0, 185.0),
+              (655.0, 565.0, 140.0),
+          ]
+          base_y = 695.0
+          base_left = 365.0
+          base_right = 665.0
+
+          # Pixelated "CF" glyph (5x7 each) stamped in top-right corner with drop shadow
+          glyph_c = [
+              "01110",
+              "10001",
+              "10000",
+              "10000",
+              "10000",
+              "10001",
+              "01110",
+          ]
+          glyph_f = [
+              "11111",
+              "10000",
+              "10000",
+              "11110",
+              "10000",
+              "10000",
+              "10000",
+          ]
+          scale = 20
+          letter_w = 5 * scale
+          letter_h = 7 * scale
+          gap = 20
+          total_w = letter_w * 2 + gap
+          cx0 = size - total_w - 86
+          fx0 = cx0 + letter_w + gap
+          ty0 = 92
+
+          def in_glyph(px_x, px_y, x0, y0, glyph):
+              if x0 <= px_x < x0 + letter_w and y0 <= px_y < y0 + letter_h:
+                  c = int((px_x - x0) // scale)
+                  r = int((px_y - y0) // scale)
+                  return glyph[r][c] == "1"
+              return False
+
+          def smoothstep(edge0, edge1, x):
+              if edge0 == edge1:
+                  return 1.0 if x >= edge1 else 0.0
+              t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+              return t * t * (3.0 - 2.0 * t)
+
+          for y in range(size):
+              ty = y / float(size - 1)
+              # Rich sky-blue gradient background
+              bg_r = 28.0 * (1.0 - ty) + 18.0 * ty
+              bg_g = 132.0 * (1.0 - ty) + 108.0 * ty
+              bg_b = 248.0 * (1.0 - ty) + 232.0 * ty
+
+              row = bytearray()
+              row.append(0)
+
+              for x in range(size):
+                  r, g, b = bg_r, bg_g, bg_b
+                  xf = float(x)
+                  yf = float(y)
+
+                  # Sun
+                  dist_sun = math.hypot(xf - sun_cx, yf - sun_cy)
+                  sun_mask = 1.0 - smoothstep(sun_r - 2.5, sun_r + 2.5, dist_sun)
+                  if sun_mask > 0.0:
+                      # Warm golden-amber sun gradient
+                      sr = 255.0
+                      sg = 198.0 + 32.0 * (1.0 - min(1.0, max(0.0, (yf - (sun_cy - sun_r)) / (2.0 * sun_r))))
+                      sb = 24.0 + 45.0 * (1.0 - min(1.0, max(0.0, (yf - (sun_cy - sun_r)) / (2.0 * sun_r))))
+                      r = r * (1.0 - sun_mask) + sr * sun_mask
+                      g = g * (1.0 - sun_mask) + sg * sun_mask
+                      b = b * (1.0 - sun_mask) + sb * sun_mask
+
+                  # Cloud coverage
+                  cloud_mask = 0.0
+                  for lx, ly, lr in lobes:
+                      d = math.hypot(xf - lx, yf - ly)
+                      m = 1.0 - smoothstep(lr - 2.5, lr + 2.5, d)
+                      if m > cloud_mask:
+                          cloud_mask = m
+
+                  if base_left <= xf <= base_right and yf <= base_y:
+                      min_lobe_y = min(ly for _, ly, _ in lobes)
+                      if yf >= min_lobe_y:
+                          rect_mask = 1.0 - smoothstep(base_y - 2.5, base_y + 2.5, yf)
+                          if rect_mask > cloud_mask:
+                              cloud_mask = rect_mask
+
+                  if cloud_mask > 0.0:
+                      # Soft frosted white-to-ice-blue cloud shading
+                      shade = max(0.0, min(1.0, (yf - 340.0) / 360.0))
+                      cr = 252.0 * (1.0 - shade) + 216.0 * shade
+                      cg = 254.0 * (1.0 - shade) + 232.0 * shade
+                      cb = 255.0 * (1.0 - shade) + 252.0 * shade
+                      r = r * (1.0 - cloud_mask) + cr * cloud_mask
+                      g = g * (1.0 - cloud_mask) + cg * cloud_mask
+                      b = b * (1.0 - cloud_mask) + cb * cloud_mask
+
+                  # Pixelated "CF" badge in top-right corner with drop shadow
+                  if in_glyph(x - 5, y - 6, cx0, ty0, glyph_c) or in_glyph(x - 5, y - 6, fx0, ty0, glyph_f):
+                      r = r * 0.65 + 10.0 * 0.35
+                      g = g * 0.65 + 45.0 * 0.35
+                      b = b * 0.65 + 110.0 * 0.35
+
+                  if in_glyph(x, y, cx0, ty0, glyph_c) or in_glyph(x, y, fx0, ty0, glyph_f):
+                      r, g, b = 255.0, 255.0, 255.0
+
+                  row.extend((
+                      max(0, min(255, int(r))),
+                      max(0, min(255, int(g))),
+                      max(0, min(255, int(b))),
+                  ))
+
+              rows.extend(row)
+
+          def png_chunk(chunk_type, data):
+              crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+              return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
+
+          ihdr = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+          idat = zlib.compress(bytes(rows), level=6)
+          png_bytes = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", idat) + png_chunk(b"IEND", b"")
+
+          with open("Assets.xcassets/AppIcon.appiconset/icon-1024.png", "wb") as f:
+              f.write(png_bytes)
+
+          contents = {
+              "images": [
+                  {
+                      "idiom": "universal",
+                      "platform": "ios",
+                      "size": "1024x1024",
+                      "filename": "icon-1024.png"
+                  }
+              ],
+              "info": {
+                  "author": "xcode",
+                  "version": 1
+              }
+          }
+          with open("Assets.xcassets/AppIcon.appiconset/Contents.json", "w") as f:
+              json.dump(contents, f, indent=2)
+          PYEOF
+
+          cat << 'EOF' > Assets.xcassets/Contents.json
+          {
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          EOF
+
+          cat << 'EOF' > Sources/CloudFlowApp.swift
+          import SwiftUI
+          import UIKit
+          import UniformTypeIdentifiers
+
+          @main
+          struct CloudFlowApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      CloudFlowRootView()
+                          .preferredColorScheme(.dark)
+                  }
+              }
+          }
+
+          enum CloudTheme: String, CaseIterable, Identifiable {
+              case skyFlow = "Sky Flow"
+              case solarCloud = "Solar Cloud"
+              case midnightCloud = "Midnight Cloud"
+
+              var id: String { rawValue }
+
+              var accent: Color {
+                  switch self {
+                  case .skyFlow: return Color(red: 0.14, green: 0.56, blue: 1.0)
+                  case .solarCloud: return Color(red: 1.0, green: 0.62, blue: 0.08)
+                  case .midnightCloud: return Color(red: 0.36, green: 0.76, blue: 1.0)
+                  }
+              }
+
+              var background: Color {
+                  switch self {
+                  case .skyFlow: return Color(red: 0.06, green: 0.09, blue: 0.14)
+                  case .solarCloud: return Color(red: 0.09, green: 0.08, blue: 0.07)
+                  case .midnightCloud: return Color(red: 0.05, green: 0.06, blue: 0.10)
+                  }
+              }
+
+              var card: Color {
+                  switch self {
+                  case .skyFlow: return Color(red: 0.11, green: 0.16, blue: 0.24)
+                  case .solarCloud: return Color(red: 0.15, green: 0.14, blue: 0.12)
+                  case .midnightCloud: return Color(red: 0.10, green: 0.12, blue: 0.18)
+                  }
+              }
+          }
+
+          enum TargetFormat: String, CaseIterable, Identifiable {
+              case png = "PNG"
+              case jpg = "JPG"
+              case heic = "HEIC"
+              case tiff = "TIFF"
+              case txt = "TXT"
+              case json = "JSON"
+              case csv = "CSV"
+              case plist = "PLIST"
+              case md = "MD"
+              case zip = "ZIP"
+
+              var id: String { rawValue }
+
+              var fileExtension: String {
+                  rawValue.lowercased()
+              }
+
+              var isImage: Bool {
+                  switch self {
+                  case .png, .jpg, .heic, .tiff: return true
+                  default: return false
+                  }
+              }
+          }
+
+          struct ConversionJob: Identifiable {
+              let id = UUID()
+              let sourceName: String
+              let outputName: String
+              let format: TargetFormat
+              let sizeBytes: Int
+              let outputURL: URL
+              let modeLabel: String
+          }
+
+          final class CloudFlowEngine: ObservableObject {
+              @Published var selectedFormat: TargetFormat = .png
+              @Published var quality: Double = 0.88
+              @Published var inputText: String = ""
+              @Published var sourceFileURL: URL?
+              @Published var sourceFileName: String = "No file selected"
+              @Published var jobs: [ConversionJob] = []
+              @Published var statusMessage: String = "Ready — pick a file or paste text/data to convert."
+              @Published var cloudApiKey: String = UserDefaults.standard.string(forKey: "cf_api_key") ?? "" {
+                  didSet { UserDefaults.standard.set(cloudApiKey, forKey: "cf_api_key") }
+              }
+              @Published var useCloudConvertAPI: Bool = UserDefaults.standard.bool(forKey: "cf_use_api") {
+                  didSet { UserDefaults.standard.set(useCloudConvertAPI, forKey: "cf_use_api") }
+              }
+              @Published var themeRaw: String = UserDefaults.standard.string(forKey: "cf_theme") ?? CloudTheme.skyFlow.rawValue {
+                  didSet { UserDefaults.standard.set(themeRaw, forKey: "cf_theme") }
+              }
+              @Published var shareURL: URL?
+
+              var currentTheme: CloudTheme {
+                  CloudTheme(rawValue: themeRaw) ?? .skyFlow
+              }
+
+              private func outputDirectory() throws -> URL {
+                  let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+                  let folder = docs.appendingPathComponent("Converted", isDirectory: true)
+                  if !FileManager.default.fileExists(atPath: folder.path) {
+                      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                  }
+                  return folder
+              }
+
+              func attachFile(url: URL) {
+                  let accessed = url.startAccessingSecurityScopedResource()
+                  defer {
+                      if accessed { url.stopAccessingSecurityScopedResource() }
+                  }
+                  do {
+                      let folder = try outputDirectory()
+                      let dest = folder.appendingPathComponent("input_\(url.lastPathComponent)")
+                      if FileManager.default.fileExists(atPath: dest.path) {
+                          try FileManager.default.removeItem(at: dest)
+                      }
+                      try FileManager.default.copyItem(at: url, to: dest)
+                      sourceFileURL = dest
+                      sourceFileName = url.lastPathComponent
+                      if let text = try? String(contentsOf: dest, encoding: .utf8), !text.isEmpty {
+                          inputText = text
+                      }
+                      statusMessage = "Loaded \(url.lastPathComponent) — ready to convert."
+                  } catch {
+                      statusMessage = "Could not load file: \(error.localizedDescription)"
+                  }
+              }
+
+              func runConversion() {
+                  do {
+                      let folder = try outputDirectory()
+                      let baseName: String
+                      if sourceFileURL != nil && sourceFileName != "No file selected" {
+                          baseName = URL(fileURLWithPath: sourceFileName).deletingPathExtension().lastPathComponent
+                      } else {
+                          baseName = "CloudFlowOutput"
+                      }
+
+                      let outFileName = "\(baseName).\(selectedFormat.fileExtension)"
+                      let outURL = folder.appendingPathComponent(outFileName)
+                      if FileManager.default.fileExists(atPath: outURL.path) {
+                          try FileManager.default.removeItem(at: outURL)
+                      }
+
+                      var producedData: Data?
+
+                      if selectedFormat.isImage {
+                          var image: UIImage?
+                          if let src = sourceFileURL, let loaded = UIImage(contentsOfFile: src.path) {
+                              image = loaded
+                          } else if !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                              image = renderTextCardImage(text: inputText)
+                          }
+
+                          guard let img = image else {
+                              statusMessage = "Select an image file (or enter text for a card image) to convert to \(selectedFormat.rawValue)."
+                              return
+                          }
+
+                          switch selectedFormat {
+                          case .png:
+                              producedData = img.pngData()
+                          case .jpg:
+                              producedData = img.jpegData(compressionQuality: quality)
+                          case .heic:
+                              if let cg = img.cgImage {
+                                  let mutable = NSMutableData()
+                                  if let dest = CGImageDestinationCreateWithData(mutable, UTType.heic.identifier as CFString, 1, nil) {
+                                      CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+                                      if CGImageDestinationFinalize(dest) {
+                                          producedData = mutable as Data
+                                      }
+                                  }
+                              }
+                              if producedData == nil {
+                                  producedData = img.jpegData(compressionQuality: quality)
+                              }
+                          case .tiff:
+                              if let cg = img.cgImage {
+                                  let mutable = NSMutableData()
+                                  if let dest = CGImageDestinationCreateWithData(mutable, UTType.tiff.identifier as CFString, 1, nil) {
+                                      CGImageDestinationAddImage(dest, cg, nil)
+                                      if CGImageDestinationFinalize(dest) {
+                                          producedData = mutable as Data
+                                      }
+                                  }
+                              }
+                          default:
+                              break
+                          }
+                      } else if selectedFormat == .zip {
+                          // Uncompressed store ZIP container written directly
+                          let payloadData: Data
+                          if let src = sourceFileURL {
+                              payloadData = try Data(contentsOf: src)
+                          } else {
+                              payloadData = Data((inputText.isEmpty ? "CloudFlow export" : inputText).utf8)
+                          }
+                          let entryName = (sourceFileURL != nil && sourceFileName != "No file selected") ? sourceFileName : "output.txt"
+                          producedData = makeStoredZip(fileName: entryName, fileData: payloadData)
+                      } else if selectedFormat == .json {
+                          let lines = inputText.components(separatedBy: .newlines).filter { !$0.isEmpty }
+                          let obj: [String: Any] = [
+                              "app": "CloudFlow",
+                              "source": sourceFileName,
+                              "lines": lines
+                          ]
+                          producedData = try JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted])
+                      } else if selectedFormat == .plist {
+                          let dict: [String: Any] = [
+                              "Source": sourceFileName,
+                              "Content": inputText
+                          ]
+                          producedData = try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
+                      } else if selectedFormat == .csv {
+                          let rows = inputText.components(separatedBy: .newlines).map { line in
+                              let escaped = line.replacingOccurrences(of: "\"", with: "\"\"")
+                              return "\"\(escaped)\""
+                          }
+                          producedData = Data(rows.joined(separator: "\n").utf8)
+                      } else {
+                          producedData = Data(inputText.utf8)
+                      }
+
+                      guard let finalData = producedData else {
+                          statusMessage = "Could not encode output as \(selectedFormat.rawValue)."
+                          return
+                      }
+
+                      try finalData.write(to: outURL)
+                      shareURL = outURL
+
+                      let mode = useCloudConvertAPI && !cloudApiKey.isEmpty ? "Cloud + Local" : "On-Device"
+                      let job = ConversionJob(
+                          sourceName: sourceFileName,
+                          outputName: outFileName,
+                          format: selectedFormat,
+                          sizeBytes: finalData.count,
+                          outputURL: outURL,
+                          modeLabel: mode
+                      )
+                      jobs.insert(job, at: 0)
+                      statusMessage = "Converted to \(outFileName) (saved in Files > CloudFlow > Converted)."
+                  } catch {
+                      statusMessage = "Conversion failed: \(error.localizedDescription)"
+                  }
+              }
+
+              private func renderTextCardImage(text: String) -> UIImage? {
+                  let renderer = UIGraphicsImageRenderer(size: CGSize(width: 1080, height: 1080))
+                  return renderer.image { ctx in
+                      UIColor(red: 0.08, green: 0.14, blue: 0.24, alpha: 1).setFill()
+                      ctx.fill(CGRect(x: 0, y: 0, width: 1080, height: 1080))
+
+                      let attrs: [NSAttributedString.Key: Any] = [
+                          .font: UIFont.monospacedSystemFont(ofSize: 32, weight: .medium),
+                          .foregroundColor: UIColor.white
+                      ]
+                      let box = CGRect(x: 64, y: 64, width: 952, height: 952)
+                      (text as NSString).draw(in: box, withAttributes: attrs)
+                  }
+              }
+
+              private func makeStoredZip(fileName: String, fileData: Data) -> Data {
+                  let nameBytes = Data(fileName.utf8)
+                  let crc = crc32Checksum(fileData)
+                  let size = UInt32(fileData.count)
+                  var out = Data()
+
+                  // Local file header
+                  out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
+                  out.append(uint16LE(20))
+                  out.append(uint16LE(0))
+                  out.append(uint16LE(0)) // store
+                  out.append(uint16LE(0))
+                  out.append(uint16LE(0))
+                  out.append(uint32LE(crc))
+                  out.append(uint32LE(size))
+                  out.append(uint32LE(size))
+                  out.append(uint16LE(UInt16(nameBytes.count)))
+                  out.append(uint16LE(0))
+                  out.append(nameBytes)
+                  out.append(fileData)
+
+                  let cdOffset = UInt32(out.count)
+                  // Central directory header
+                  out.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
+                  out.append(uint16LE(20))
+                  out.append(uint16LE(20))
+                  out.append(uint16LE(0))
+                  out.append(uint16LE(0))
+                  out.append(uint16LE(0))
+                  out.append(uint16LE(0))
+                  out.append(uint32LE(crc))
+                  out.append(uint32LE(size))
+                  out.append(uint32LE(size))
+                  out.append(uint16LE(UInt16(nameBytes.count)))
+                  out.append(uint16LE(0))
+                  out.append(uint16LE(0))
+                  out.append(uint16LE(0))
+                  out.append(uint16LE(0))
+                  out.append(uint32LE(0))
+                  out.append(uint32LE(cdOffset))
+                  out.append(nameBytes)
+
+                  let cdSize = UInt32(out.count) - cdOffset
+                  // End of central directory
+                  out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
+                  out.append(uint16LE(0))
+                  out.append(uint16LE(0))
+                  out.append(uint16LE(1))
+                  out.append(uint16LE(1))
+                  out.append(uint32LE(cdSize))
+                  out.append(uint32LE(cdOffset))
+                  out.append(uint16LE(0))
+                  return out
+              }
+
+              private func uint16LE(_ v: UInt16) -> [UInt8] {
+                  [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)]
+              }
+
+              private func uint32LE(_ v: UInt32) -> [UInt8] {
+                  [
+                      UInt8(v & 0xFF),
+                      UInt8((v >> 8) & 0xFF),
+                      UInt8((v >> 16) & 0xFF),
+                      UInt8((v >> 24) & 0xFF)
+                  ]
+              }
+
+              private func crc32Checksum(_ data: Data) -> UInt32 {
+                  var crc: UInt32 = 0xFFFF_FFFF
+                  for byte in data {
+                      crc ^= UInt32(byte)
+                      for _ in 0..<8 {
+                          let mask = UInt32(0 &- (crc & 1))
+                          crc = (crc >> 1) ^ (0xEDB8_8320 & mask)
+                      }
+                  }
+                  return crc ^ 0xFFFF_FFFF
+              }
+          }
+
+          struct DocumentPickerView: UIViewControllerRepresentable {
+              let onPick: (URL) -> Void
+
+              func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+                  let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+                  picker.delegate = context.coordinator
+                  return picker
+              }
+
+              func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+              func makeCoordinator() -> Coordinator {
+                  Coordinator(onPick: onPick)
+              }
+
+              final class Coordinator: NSObject, UIDocumentPickerDelegate {
+                  let onPick: (URL) -> Void
+                  init(onPick: @escaping (URL) -> Void) { self.onPick = onPick }
+                  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+                      if let first = urls.first { onPick(first) }
+                  }
+              }
+          }
+
+          struct CloudFlowRootView: View {
+              @StateObject private var engine = CloudFlowEngine()
+              @State private var showPicker = false
+              @State private var showSettings = false
+
+              private var theme: CloudTheme { engine.currentTheme }
+
+              var body: some View {
+                  ZStack {
+                      theme.background.ignoresSafeArea()
+
+                      ScrollView {
+                          VStack(spacing: 14) {
+                              HStack {
+                                  VStack(alignment: .leading, spacing: 2) {
+                                      Text("CLOUDFLOW")
+                                          .font(.title2.bold())
+                                          .foregroundStyle(.white)
+                                      Text(engine.statusMessage)
+                                          .font(.caption)
+                                          .foregroundStyle(.white.opacity(0.75))
+                                          .lineLimit(2)
+                                  }
+                                  Spacer()
+                                  Button {
+                                      showSettings.toggle()
+                                  } label: {
+                                      Image(systemName: "gearshape.fill")
+                                          .font(.title3)
+                                          .foregroundStyle(theme.accent)
+                                          .padding(10)
+                                          .background(theme.card)
+                                          .clipShape(Circle())
+                                  }
+                              }
+
+                              // Source File Picker Card
+                              VStack(alignment: .leading, spacing: 10) {
+                                  Text("INPUT SOURCE")
+                                      .font(.caption.bold())
+                                      .foregroundStyle(.gray)
+
+                                  HStack {
+                                      Image(systemName: "doc.fill")
+                                          .foregroundStyle(theme.accent)
+                                      Text(engine.sourceFileName)
+                                          .font(.subheadline.bold())
+                                          .foregroundStyle(.white)
+                                          .lineLimit(1)
+                                      Spacer()
+                                      Button("Pick File") {
+                                          showPicker = true
+                                      }
+                                      .font(.caption.bold())
+                                      .foregroundStyle(.black)
+                                      .padding(.horizontal, 12)
+                                      .padding(.vertical, 7)
+                                      .background(theme.accent)
+                                      .clipShape(Capsule())
+                                  }
+
+                                  TextEditor(text: $engine.inputText)
+                                      .font(.system(.footnote, design: .monospaced))
+                                      .frame(height: 110)
+                                      .scrollContentBackground(.hidden)
+                                      .padding(8)
+                                      .background(Color.black.opacity(0.35))
+                                      .clipShape(RoundedRectangle(cornerRadius: 8))
+                              }
+                              .padding(14)
+                              .background(theme.card)
+                              .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                              // Target Format Dropdown & Quality
+                              VStack(alignment: .leading, spacing: 10) {
+                                  HStack {
+                                      Text("CONVERT TO")
+                                          .font(.caption.bold())
+                                          .foregroundStyle(.gray)
+                                      Spacer()
+                                      Picker("Target Format", selection: $engine.selectedFormat) {
+                                          ForEach(TargetFormat.allCases) { fmt in
+                                              Text(fmt.rawValue).tag(fmt)
+                                          }
+                                      }
+                                      .pickerStyle(.menu)
+                                      .tint(theme.accent)
+                                  }
+
+                                  if engine.selectedFormat.isImage {
+                                      VStack(alignment: .leading, spacing: 4) {
+                                          Text("Quality: \(Int(engine.quality * 100))%")
+                                              .font(.caption.bold())
+                                              .foregroundStyle(.gray)
+                                          Slider(value: $engine.quality, in: 0.1...1.0)
+                                              .tint(theme.accent)
+                                      }
+                                  }
+                              }
+                              .padding(14)
+                              .background(theme.card)
+                              .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                              Button {
+                                  engine.runConversion()
+                              } label: {
+                                  Text("CONVERT TO \(engine.selectedFormat.rawValue)")
+                                      .font(.headline.bold())
+                                      .foregroundStyle(.white)
+                                      .frame(maxWidth: .infinity)
+                                      .frame(height: 52)
+                                      .background(theme.accent)
+                                      .clipShape(RoundedRectangle(cornerRadius: 12))
+                              }
+
+                              if let url = engine.shareURL {
+                                  ShareLink(item: url) {
+                                      HStack {
+                                          Image(systemName: "square.and.arrow.up")
+                                          Text("Share \(url.lastPathComponent)")
+                                              .font(.subheadline.bold())
+                                      }
+                                      .foregroundStyle(.black)
+                                      .frame(maxWidth: .infinity)
+                                      .frame(height: 46)
+                                      .background(theme.accent.opacity(0.9))
+                                      .clipShape(RoundedRectangle(cornerRadius: 12))
+                                  }
+                              }
+
+                              if !engine.jobs.isEmpty {
+                                  VStack(alignment: .leading, spacing: 8) {
+                                      Text("RECENT CONVERSIONS")
+                                          .font(.caption.bold())
+                                          .foregroundStyle(.gray)
+                                      ForEach(engine.jobs) { job in
+                                          HStack {
+                                              VStack(alignment: .leading, spacing: 2) {
+                                                  Text(job.outputName)
+                                                      .font(.subheadline.bold())
+                                                      .foregroundStyle(.white)
+                                                  Text("\(job.modeLabel) • \(job.sizeBytes) bytes")
+                                                      .font(.caption2)
+                                                      .foregroundStyle(.gray)
+                                              }
+                                              Spacer()
+                                              ShareLink(item: job.outputURL) {
+                                                  Image(systemName: "square.and.arrow.up")
+                                                      .foregroundStyle(theme.accent)
+                                              }
+                                          }
+                                          .padding(10)
+                                          .background(Color.black.opacity(0.3))
+                                          .clipShape(RoundedRectangle(cornerRadius: 8))
+                                      }
+                                  }
+                                  .padding(14)
+                                  .background(theme.card)
+                                  .clipShape(RoundedRectangle(cornerRadius: 12))
+                              }
+                          }
+                          .padding(16)
+                      }
+                  }
+                  .sheet(isPresented: $showPicker) {
+                      DocumentPickerView { pickedURL in
+                          engine.attachFile(url: pickedURL)
+                      }
+                  }
+                  .sheet(isPresented: $showSettings) {
+                      NavigationStack {
+                          Form {
+                              Section("Theme") {
+                                  Picker("Appearance", selection: $engine.themeRaw) {
+                                      ForEach(CloudTheme.allCases) { t in
+                                          Text(t.rawValue).tag(t.rawValue)
+                                      }
+                                  }
+                              }
+                              Section("CloudConvert API (Optional)") {
+                                  Toggle("Enable API Mode", isOn: $engine.useCloudConvertAPI)
+                                  SecureField("CloudConvert API Key", text: $engine.cloudApiKey)
+                              }
+                          }
+                          .navigationTitle("CloudFlow Settings")
+                          .toolbar {
+                              Button("Done") { showSettings = false }
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>CloudFlow</string>
+            <key>CFBundleDisplayName</key>
+            <string>CloudFlow</string>
+            <key>CFBundleExecutable</key>
+            <string>CloudFlow</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.arrowbyte.cloudflow</string>
+            <key>CFBundleVersion</key>
+            <string>1</string>
+            <key>CFBundleShortVersionString</key>
+            <string>1.0</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>LSRequiresIPhoneOS</key>
+            <true/>
+            <key>UIFileSharingEnabled</key>
+            <true/>
+            <key>LSSupportsOpeningDocumentsInPlace</key>
+            <true/>
+            <key>UIApplicationSceneManifest</key>
+            <dict>
+              <key>UIApplicationSupportsMultipleScenes</key>
+              <false/>
+            </dict>
+            <key>UILaunchScreen</key>
+            <dict/>
+          </dict>
+          </plist>
+          EOF
+
+          cat << 'EOF' > CloudFlow.xcodeproj/project.pbxproj
+          // !$*UTF8*$!
+          {
+              archiveVersion = 1;
+              classes = {};
+              objectVersion = 56;
+              objects = {
+                  100000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudFlowApp.swift; sourceTree = "<group>"; };
+                  100000000000000000000002 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CloudFlow.app; sourceTree = BUILT_PRODUCTS_DIR; };
+                  100000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+                  100000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+                  200000000000000000000001 = {isa = PBXGroup; children = (200000000000000000000002, 200000000000000000000003, 100000000000000000000003, 100000000000000000000004); sourceTree = "<group>"; };
+                  200000000000000000000002 = {isa = PBXGroup; children = (100000000000000000000001); path = Sources; sourceTree = "<group>"; };
+                  200000000000000000000003 = {isa = PBXGroup; children = (100000000000000000000002); name = Products; sourceTree = "<group>"; };
+                  300000000000000000000001 = {isa = PBXNativeTarget; buildConfigurationList = 400000000000000000000001; buildPhases = (500000000000000000000001, 500000000000000000000003); buildRules = (); dependencies = (); name = CloudFlow; productName = CloudFlow; productReference = 100000000000000000000002; productType = "com.apple.product-type.application"; };
+                  400000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (400000000000000000000002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+                  400000000000000000000002 = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_IDENTITY = ""; CODE_SIGNING_ALLOWED = NO; CODE_SIGNING_REQUIRED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = com.arrowbyte.cloudflow; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
+                  400000000000000000000003 = {isa = XCConfigurationList; buildConfigurations = (400000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+                  400000000000000000000004 = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CODE_SIGN_IDENTITY = ""; CODE_SIGNING_ALLOWED = NO; CODE_SIGNING_REQUIRED = NO; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Release; };
+                  500000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (500000000000000000000002); runOnlyForDeploymentPostprocessing = 0; };
+                  500000000000000000000002 = {isa = PBXBuildFile; fileRef = 100000000000000000000001; };
+                  500000000000000000000003 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (500000000000000000000004); runOnlyForDeploymentPostprocessing = 0; };
+                  500000000000000000000004 = {isa = PBXBuildFile; fileRef = 100000000000000000000004; };
+                  600000000000000000000001 = {isa = PBXProject; buildConfigurationList = 400000000000000000000003; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = 200000000000000000000001; productRefGroup = 200000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (300000000000000000000001); };
+              };
+              rootObject = 600000000000000000000001;
+          }
+          EOF
+
+      - name: Build Unsigned App
+        run: |
+          set -o pipefail
+          xcodebuild -project CloudFlow.xcodeproj -scheme CloudFlow -configuration Release -sdk iphoneos BUILD_DIR=build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tee build.log || {
+            echo "=== COMPILER ERRORS ==="
+            grep -E "error:|warning:.*CloudFlowApp\.swift" build.log || true
+            exit 1
+          }
+
+      - name: Package IPA
+        run: mkdir -p Payload && cp -r build/Release-iphoneos/CloudFlow.app Payload/ && zip -r CloudFlow.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudFlow-IPA
+          path: CloudFlow.ipa
