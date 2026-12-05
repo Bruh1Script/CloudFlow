@@ -23,10 +23,8 @@ jobs:
           size = 1024
           rows = bytearray()
 
-          # Sun circle (top-right behind cloud)
           sun_cx, sun_cy, sun_r = 655.0, 415.0, 165.0
 
-          # Cloud lobes (soft overlapping circles + flat base)
           lobes = [
               (370.0, 585.0, 145.0),
               (505.0, 505.0, 185.0),
@@ -36,7 +34,6 @@ jobs:
           base_left = 365.0
           base_right = 665.0
 
-          # Pixelated "CF" glyph (5x7 each) stamped in top-right corner with drop shadow
           glyph_c = [
               "01110",
               "10001",
@@ -79,7 +76,6 @@ jobs:
 
           for y in range(size):
               ty = y / float(size - 1)
-              # Rich sky-blue gradient background
               bg_r = 28.0 * (1.0 - ty) + 18.0 * ty
               bg_g = 132.0 * (1.0 - ty) + 108.0 * ty
               bg_b = 248.0 * (1.0 - ty) + 232.0 * ty
@@ -92,11 +88,9 @@ jobs:
                   xf = float(x)
                   yf = float(y)
 
-                  # Sun
                   dist_sun = math.hypot(xf - sun_cx, yf - sun_cy)
                   sun_mask = 1.0 - smoothstep(sun_r - 2.5, sun_r + 2.5, dist_sun)
                   if sun_mask > 0.0:
-                      # Warm golden-amber sun gradient
                       sr = 255.0
                       sg = 198.0 + 32.0 * (1.0 - min(1.0, max(0.0, (yf - (sun_cy - sun_r)) / (2.0 * sun_r))))
                       sb = 24.0 + 45.0 * (1.0 - min(1.0, max(0.0, (yf - (sun_cy - sun_r)) / (2.0 * sun_r))))
@@ -104,7 +98,6 @@ jobs:
                       g = g * (1.0 - sun_mask) + sg * sun_mask
                       b = b * (1.0 - sun_mask) + sb * sun_mask
 
-                  # Cloud coverage
                   cloud_mask = 0.0
                   for lx, ly, lr in lobes:
                       d = math.hypot(xf - lx, yf - ly)
@@ -120,7 +113,6 @@ jobs:
                               cloud_mask = rect_mask
 
                   if cloud_mask > 0.0:
-                      # Soft frosted white-to-ice-blue cloud shading
                       shade = max(0.0, min(1.0, (yf - 340.0) / 360.0))
                       cr = 252.0 * (1.0 - shade) + 216.0 * shade
                       cg = 254.0 * (1.0 - shade) + 232.0 * shade
@@ -129,7 +121,6 @@ jobs:
                       g = g * (1.0 - cloud_mask) + cg * cloud_mask
                       b = b * (1.0 - cloud_mask) + cb * cloud_mask
 
-                  # Pixelated "CF" badge in top-right corner with drop shadow
                   if in_glyph(x - 5, y - 6, cx0, ty0, glyph_c) or in_glyph(x - 5, y - 6, fx0, ty0, glyph_f):
                       r = r * 0.65 + 10.0 * 0.35
                       g = g * 0.65 + 45.0 * 0.35
@@ -187,6 +178,7 @@ jobs:
           cat << 'EOF' > Sources/CloudFlowApp.swift
           import SwiftUI
           import UIKit
+          import ImageIO
           import UniformTypeIdentifiers
 
           @main
@@ -385,7 +377,6 @@ jobs:
                               break
                           }
                       } else if selectedFormat == .zip {
-                          // Uncompressed store ZIP container written directly
                           let payloadData: Data
                           if let src = sourceFileURL {
                               payloadData = try Data(contentsOf: src)
@@ -463,11 +454,10 @@ jobs:
                   let size = UInt32(fileData.count)
                   var out = Data()
 
-                  // Local file header
                   out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
                   out.append(uint16LE(20))
                   out.append(uint16LE(0))
-                  out.append(uint16LE(0)) // store
+                  out.append(uint16LE(0))
                   out.append(uint16LE(0))
                   out.append(uint16LE(0))
                   out.append(uint32LE(crc))
@@ -479,7 +469,6 @@ jobs:
                   out.append(fileData)
 
                   let cdOffset = UInt32(out.count)
-                  // Central directory header
                   out.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
                   out.append(uint16LE(20))
                   out.append(uint16LE(20))
@@ -500,7 +489,6 @@ jobs:
                   out.append(nameBytes)
 
                   let cdSize = UInt32(out.count) - cdOffset
-                  // End of central directory
                   out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
                   out.append(uint16LE(0))
                   out.append(uint16LE(0))
@@ -598,7 +586,6 @@ jobs:
                                   }
                               }
 
-                              // Source File Picker Card
                               VStack(alignment: .leading, spacing: 10) {
                                   Text("INPUT SOURCE")
                                       .font(.caption.bold())
@@ -635,7 +622,6 @@ jobs:
                               .background(theme.card)
                               .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                              // Target Format Dropdown & Quality
                               VStack(alignment: .leading, spacing: 10) {
                                   HStack {
                                       Text("CONVERT TO")
