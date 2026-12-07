@@ -454,55 +454,56 @@ jobs:
               }
 
               private func makeStoredZip(fileName: String, fileData: Data) -> Data {
-                  let nameBytes = Data(fileName.utf8)
-                  let crc = crc32Checksum(fileData)
-                  let size = UInt32(fileData.count)
-                  var out = Data()
+                  let nameBytes = [UInt8](fileName.utf8)
+                  let payloadBytes = [UInt8](fileData)
+                  let crc = crc32Checksum(payloadBytes)
+                  let size = UInt32(payloadBytes.count)
+                  var out = [UInt8]()
 
-                  out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
-                  out.append(uint16LE(20))
-                  out.append(uint16LE(0))
-                  out.append(uint16LE(0))
-                  out.append(uint16LE(0))
-                  out.append(uint16LE(0))
-                  out.append(uint32LE(crc))
-                  out.append(uint32LE(size))
-                  out.append(uint32LE(size))
-                  out.append(uint16LE(UInt16(nameBytes.count)))
-                  out.append(uint16LE(0))
-                  out.append(nameBytes)
-                  out.append(fileData)
+                  out += [0x50, 0x4B, 0x03, 0x04]
+                  out += uint16LE(20)
+                  out += uint16LE(0)
+                  out += uint16LE(0)
+                  out += uint16LE(0)
+                  out += uint16LE(0)
+                  out += uint32LE(crc)
+                  out += uint32LE(size)
+                  out += uint32LE(size)
+                  out += uint16LE(UInt16(nameBytes.count))
+                  out += uint16LE(0)
+                  out += nameBytes
+                  out += payloadBytes
 
                   let cdOffset = UInt32(out.count)
-                  out.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
-                  out.append(uint16LE(20))
-                  out.append(uint16LE(20))
-                  out.append(uint16LE(0))
-                  out.append(uint16LE(0))
-                  out.append(uint16LE(0))
-                  out.append(uint16LE(0))
-                  out.append(uint32LE(crc))
-                  out.append(uint32LE(size))
-                  out.append(uint32LE(size))
-                  out.append(uint16LE(UInt16(nameBytes.count)))
-                  out.append(uint16LE(0))
-                  out.append(uint16LE(0))
-                  out.append(uint16LE(0))
-                  out.append(uint16LE(0))
-                  out.append(uint32LE(0))
-                  out.append(uint32LE(cdOffset))
-                  out.append(nameBytes)
+                  out += [0x50, 0x4B, 0x01, 0x02]
+                  out += uint16LE(20)
+                  out += uint16LE(20)
+                  out += uint16LE(0)
+                  out += uint16LE(0)
+                  out += uint16LE(0)
+                  out += uint16LE(0)
+                  out += uint32LE(crc)
+                  out += uint32LE(size)
+                  out += uint32LE(size)
+                  out += uint16LE(UInt16(nameBytes.count))
+                  out += uint16LE(0)
+                  out += uint16LE(0)
+                  out += uint16LE(0)
+                  out += uint16LE(0)
+                  out += uint32LE(0)
+                  out += uint32LE(cdOffset)
+                  out += nameBytes
 
                   let cdSize = UInt32(out.count) - cdOffset
-                  out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
-                  out.append(uint16LE(0))
-                  out.append(uint16LE(0))
-                  out.append(uint16LE(1))
-                  out.append(uint16LE(1))
-                  out.append(uint32LE(cdSize))
-                  out.append(uint32LE(cdOffset))
-                  out.append(uint16LE(0))
-                  return out
+                  out += [0x50, 0x4B, 0x05, 0x06]
+                  out += uint16LE(0)
+                  out += uint16LE(0)
+                  out += uint16LE(1)
+                  out += uint16LE(1)
+                  out += uint32LE(cdSize)
+                  out += uint32LE(cdOffset)
+                  out += uint16LE(0)
+                  return Data(out)
               }
 
               private func uint16LE(_ v: UInt16) -> [UInt8] {
@@ -518,9 +519,9 @@ jobs:
                   ]
               }
 
-              private func crc32Checksum(_ data: Data) -> UInt32 {
+              private func crc32Checksum(_ bytes: [UInt8]) -> UInt32 {
                   var crc: UInt32 = 0xFFFF_FFFF
-                  for byte in data {
+                  for byte in bytes {
                       crc ^= UInt32(byte)
                       for _ in 0..<8 {
                           if (crc & 1) != 0 {
@@ -834,7 +835,7 @@ jobs:
       - name: Build Unsigned App
         run: |
           set -o pipefail
-          xcodebuild -project CloudFlow.xcodeproj -scheme CloudFlow -configuration Release -sdk iphoneos BUILD_DIR=build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || {
+          xcodebuild -project CloudFlow.xcodeproj -scheme CloudFlow -configuration Release -sdk iphoneos BUILD_DIR=build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNIDENTITY="" build > build.log 2>&1 || {
             echo "=== COMPILER ERRORS ==="
             grep -i "error:" build.log | sed 's|.*/Sources/||' | fold -s -w 45 | head -n 45 || true
             exit 1
