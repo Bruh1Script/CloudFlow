@@ -523,8 +523,11 @@ jobs:
                   for byte in data {
                       crc ^= UInt32(byte)
                       for _ in 0..<8 {
-                          let mask = UInt32(0 &- (crc & 1))
-                          crc = (crc >> 1) ^ (0xEDB8_8320 & mask)
+                          if (crc & 1) != 0 {
+                              crc = (crc >> 1) ^ 0xEDB8_8320
+                          } else {
+                              crc = crc >> 1
+                          }
                       }
                   }
                   return crc ^ 0xFFFF_FFFF
@@ -833,7 +836,7 @@ jobs:
           set -o pipefail
           xcodebuild -project CloudFlow.xcodeproj -scheme CloudFlow -configuration Release -sdk iphoneos BUILD_DIR=build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || {
             echo "=== COMPILER ERRORS ==="
-            grep -i "error:" build.log | head -n 40 || true
+            grep -i "error:" build.log | sed 's|.*/Sources/||' | fold -s -w 45 | head -n 45 || true
             exit 1
           }
 
